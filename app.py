@@ -358,14 +358,56 @@ def generate_heats(swimmers: list[dict[str, Any]], max_lanes: int = MAX_LANES) -
                 ordered_for_lanes.append(heat_by_club[chosen_club].pop(0))
                 prev_club = chosen_club
 
-            lanes = [
-                {
-                    "lane": assigned_lane_nums[i],
-                    "name": e["name"],
-                    "club_name": e["club_name"],
-                }
-                for i, e in enumerate(ordered_for_lanes)
-            ]
+            # Check if any adjacent lanes share a club; if so and empty lanes exist,
+            # spread swimmers across lanes 1..max_lanes with empty buffer lanes between same-club pairs.
+            has_adj_collision = any(
+                ordered_for_lanes[i]["club_name"].lower()
+                == ordered_for_lanes[i + 1]["club_name"].lower()
+                for i in range(len(ordered_for_lanes) - 1)
+            )
+            if has_adj_collision and len(ordered_for_lanes) < max_lanes:
+                spaced_lanes: list[tuple[int, dict[str, str]]] = []
+                used_lanes: set[int] = set()
+                # Prefer center-out lanes that have no same-club neighbor already placed
+                for e in ordered_for_lanes:
+                    ck = e["club_name"].lower()
+                    chosen_lane = None
+                    for ln in lane_order:
+                        if ln in used_lanes:
+                            continue
+                        left_conflict = any(
+                            l == ln - 1 and sw["club_name"].lower() == ck
+                            for l, sw in spaced_lanes
+                        )
+                        right_conflict = any(
+                            l == ln + 1 and sw["club_name"].lower() == ck
+                            for l, sw in spaced_lanes
+                        )
+                        if not left_conflict and not right_conflict:
+                            chosen_lane = ln
+                            break
+                    if chosen_lane is None:
+                        chosen_lane = next(ln for ln in lane_order if ln not in used_lanes)
+                    used_lanes.add(chosen_lane)
+                    spaced_lanes.append((chosen_lane, e))
+                spaced_lanes.sort(key=lambda item: item[0])
+                lanes = [
+                    {
+                        "lane": ln,
+                        "name": e["name"],
+                        "club_name": e["club_name"],
+                    }
+                    for ln, e in spaced_lanes
+                ]
+            else:
+                lanes = [
+                    {
+                        "lane": assigned_lane_nums[i],
+                        "name": e["name"],
+                        "club_name": e["club_name"],
+                    }
+                    for i, e in enumerate(ordered_for_lanes)
+                ]
             heats.append(
                 {
                     "id": f"{group['event']}|{group['age_group']}|{group['gender']}|{idx + 1}",
