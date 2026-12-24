@@ -174,22 +174,32 @@ def sb_save_swimmers(
 
     batch_id = None
     if file_hash:
-        first_club_id = next(iter(club_cache.values()))
-        batch_resp = (
+        existing_batch = (
             sb.table("upload_batches")
-            .insert(
-                {
-                    "meet_id": DEFAULT_MEET_ID,
-                    "club_id": first_club_id,
-                    "file_hash": file_hash,
-                    "source_type": "photo",
-                    "source_label": "Streamlit upload",
-                }
-            )
+            .select("id")
+            .eq("meet_id", DEFAULT_MEET_ID)
+            .eq("file_hash", file_hash)
             .execute()
         )
-        if batch_resp.data:
-            batch_id = batch_resp.data[0]["id"]
+        if existing_batch.data:
+            batch_id = existing_batch.data[0]["id"]
+        else:
+            first_club_id = next(iter(club_cache.values()))
+            batch_resp = (
+                sb.table("upload_batches")
+                .insert(
+                    {
+                        "meet_id": DEFAULT_MEET_ID,
+                        "club_id": first_club_id,
+                        "file_hash": file_hash,
+                        "source_type": "photo",
+                        "source_label": "Streamlit upload",
+                    }
+                )
+                .execute()
+            )
+            if batch_resp.data:
+                batch_id = batch_resp.data[0]["id"]
 
     rows_to_insert = []
     skipped = 0
@@ -599,31 +609,25 @@ if step == 1:
             for uf in uploaded_files or []:
                 raw_sig += uf.getvalue()
             h = compute_sha256(raw_sig)
-            is_dup_hash = h in st.session_state.upload_hashes or (
-                sb is not None and sb_hash_exists(sb, h)
-            )
-            if is_dup_hash:
-                st.error("This exact file or text was already uploaded. Duplicate uploads are blocked.")
-            else:
-                with st.spinner("Reading entries with Gemini AI..."):
-                    try:
-                        swimmers = extract_with_gemini(pasted_text, uploaded_files or [])
-                        rows = [
-                            {
-                                "club_name": s.get("club_name", ""),
-                                "name": s.get("name", ""),
-                                "gender": s.get("gender", "REVIEW_NEEDED"),
-                                "age_group": s.get("age_group", ""),
-                                "events": ", ".join(s.get("events", [])),
-                            }
-                            for s in swimmers
-                        ]
-                        st.session_state.draft_df = pd.DataFrame(rows)
-                        st.session_state.pending_hash = h
-                        st.session_state.step = 2
-                        st.rerun()
-                    except Exception as exc:
-                        st.error(str(exc))
+            with st.spinner("Reading entries with Gemini AI..."):
+                try:
+                    swimmers = extract_with_gemini(pasted_text, uploaded_files or [])
+                    rows = [
+                        {
+                            "club_name": s.get("club_name", ""),
+                            "name": s.get("name", ""),
+                            "gender": s.get("gender", "REVIEW_NEEDED"),
+                            "age_group": s.get("age_group", ""),
+                            "events": ", ".join(s.get("events", [])),
+                        }
+                        for s in swimmers
+                    ]
+                    st.session_state.draft_df = pd.DataFrame(rows)
+                    st.session_state.pending_hash = h
+                    st.session_state.step = 2
+                    st.rerun()
+                except Exception as exc:
+                    st.error(str(exc))
 
     if st.session_state.saved_swimmers:
         st.divider()
