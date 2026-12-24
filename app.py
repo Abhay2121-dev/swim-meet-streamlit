@@ -231,6 +231,7 @@ def compute_sha256(data: bytes) -> str:
 
 def generate_heats(swimmers: list[dict[str, Any]], max_lanes: int = MAX_LANES) -> list[dict[str, Any]]:
     groups: dict[tuple[str, str, str], dict[str, Any]] = {}
+    seen_in_group: dict[tuple[str, str, str], set[tuple[str, str]]] = {}
     for s in swimmers:
         club = str(s.get("club_name", "")).strip() or "Unknown Club"
         name = str(s.get("name", "")).strip() or "Unknown"
@@ -242,6 +243,7 @@ def generate_heats(swimmers: list[dict[str, Any]], max_lanes: int = MAX_LANES) -
         else:
             events = [str(e).strip() for e in events_raw if str(e).strip()]
 
+        norm_swimmer = (normalize_name(name), normalize_name(club))
         seen_events = set()
         for ev in events:
             ev_key = ev.lower()
@@ -251,6 +253,10 @@ def generate_heats(swimmers: list[dict[str, Any]], max_lanes: int = MAX_LANES) -
             g_key = (ev.lower(), age_group.lower(), gender.lower())
             if g_key not in groups:
                 groups[g_key] = {"event": ev, "age_group": age_group, "gender": gender, "entries": []}
+                seen_in_group[g_key] = set()
+            if norm_swimmer in seen_in_group[g_key]:
+                continue
+            seen_in_group[g_key].add(norm_swimmer)
             groups[g_key]["entries"].append({"name": name, "club_name": club})
 
     lane_order = center_out_lanes(max_lanes)
@@ -287,17 +293,41 @@ def generate_heats(swimmers: list[dict[str, Any]], max_lanes: int = MAX_LANES) -
                 )
 
         for idx, b in enumerate(buckets):
-            lanes = sorted(
-                [
-                    {
-                        "lane": lane_order[i],
-                        "name": e["name"],
-                        "club_name": e["club_name"],
-                    }
-                    for i, e in enumerate(b["entries"])
-                ],
-                key=lambda x: x["lane"],
-            )
+            # Pick center-out lane numbers, then sort ascending so we place left-to-right
+            # and ensure no two swimmers from the same club are in adjacent lanes.
+            assigned_lane_nums = sorted(lane_order[: len(b["entries"])])
+
+            # Group this heat's swimmers by club
+            heat_by_club: dict[str, list[dict[str, str]]] = {}
+            for e in b["entries"]:
+                heat_by_club.setdefault(e["club_name"].lower(), []).append(e)
+            for clist in heat_by_club.values():
+                clist.sort(key=lambda x: x["name"])
+
+            ordered_for_lanes: list[dict[str, str]] = []
+            prev_club: str | None = None
+            while any(heat_by_club.values()):
+                candidates = [
+                    (ck, cl)
+                    for ck, cl in heat_by_club.items()
+                    if cl and ck != prev_club
+                ]
+                if not candidates:
+                    # Only unavoidable if one club has > ceil(N/2) swimmers in this heat
+                    candidates = [(ck, cl) for ck, cl in heat_by_club.items() if cl]
+                candidates.sort(key=lambda item: (-len(item[1]), item[0]))
+                chosen_club = candidates[0][0]
+                ordered_for_lanes.append(heat_by_club[chosen_club].pop(0))
+                prev_club = chosen_club
+
+            lanes = [
+                {
+                    "lane": assigned_lane_nums[i],
+                    "name": e["name"],
+                    "club_name": e["club_name"],
+                }
+                for i, e in enumerate(ordered_for_lanes)
+            ]
             heats.append(
                 {
                     "id": f"{group['event']}|{group['age_group']}|{group['gender']}|{idx + 1}",
@@ -393,81 +423,65 @@ def build_heat_sheet_pdf(heats: list[dict[str, Any]]) -> bytes:
     pdf = OfficialHeatSheetPDF(orientation="P", unit="mm", format="A4")
     pdf.alias_nb_pages()
     pdf.set_auto_page_break(auto=True, margin=18)
-    pdf.add_page()
 
-    # Classic deep navy banner header
-    pdf.set_fill_color(15, 39, 68)
-    pdf.rect(0, 0, 210, 30, "F")
-    pdf.set_text_color(255, 255, 255)
-    pdf.set_font("Helvetica", "B", 18)
-    pdf.set_xy(14, 7)
-    pdf.cell(0, 9, MEET_NAME, ln=1)
-    pdf.set_font("Helvetica", "", 9.5)
-    pdf.set_text_color(203, 213, 225)
-    pdf.set_x(14)
-    pdf.cell(
-        95,
-        6,
-        "OFFICIAL HEAT SHEET",
-        align="L",
-    )
-    pdf.cell(
-        87,
-        6,
-        f"Generated {datetime.now().strftime('%Y-%m-%d')} | {len(heats)} Heat{'s' if len(heats) != 1 else ''}",
-        align="R",
-    )
-
-    pdf.set_y(36)
+    # Group heats by (event, age_group, gender) so each event gets its own page
+    grouped_events: dict[tuple[str, str, str], list[dict[str, Any]]] = {}
     for heat in heats:
-        if pdf.get_y() > 235:
-            pdf.add_page()
+        key = (heat["event"], heat["age_group"], heat["gender"])
+        grouped_events.setdefault(key, []).append(heat)
 
-        # Heat Title Bar
-        pdf.set_fill_color(241, 245, 249)
-        pdf.set_draw_color(203, 213, 225)
-        pdf.set_text_color(15, 39, 68)
-        pdf.set_font("Helvetica", "B", 10.5)
+    for (event_name, age_group, gender), event_heats in grouped_events.items():
+        pdf.add_page()
+
+        # Plain, professional event heading (no colored banner)
+        pdf.set_text_color(15, 23, 42)
+        pdf.set_font("Helvetica", "B", 14)
+        pdf.cell(0, 8, pdf_safe(f"{event_name} - {age_group} {gender}"), ln=1)
+        pdf.set_font("Helvetica", "", 9.5)
+        pdf.set_text_color(71, 85, 105)
         pdf.cell(
-            132,
-            8.5,
-            pdf_safe(f"  {heat['event']} - {heat['age_group']} {heat['gender']}"),
-            border=1,
-            fill=True,
-            align="L",
-        )
-        pdf.cell(
-            50,
-            8.5,
-            f"Heat {heat['heat_number']} of {heat['total_heats']}  ",
-            border=1,
-            fill=True,
-            align="R",
+            0,
+            6,
+            pdf_safe(
+                f"Total Heats: {len(event_heats)}   |   Date: {datetime.now().strftime('%Y-%m-%d')}"
+            ),
             ln=1,
         )
+        pdf.set_draw_color(30, 41, 59)
+        pdf.line(14, pdf.get_y() + 1, 196, pdf.get_y() + 1)
+        pdf.ln(6)
 
-        # Table Header (Lane | Swimmer Name | Club | Time)
-        pdf.set_fill_color(15, 39, 68)
-        pdf.set_text_color(255, 255, 255)
-        pdf.set_font("Helvetica", "B", 9.5)
-        pdf.cell(16, 7.5, "Lane", border=1, fill=True, align="C")
-        pdf.cell(72, 7.5, "Swimmer Name", border=1, fill=True, align="L")
-        pdf.cell(58, 7.5, "Club", border=1, fill=True, align="L")
-        pdf.cell(36, 7.5, "Time", border=1, fill=True, align="C", ln=1)
+        for heat in event_heats:
+            # Heat label
+            pdf.set_text_color(15, 23, 42)
+            pdf.set_font("Helvetica", "B", 10.5)
+            pdf.cell(
+                0,
+                7,
+                pdf_safe(f"Heat {heat['heat_number']} of {heat['total_heats']}"),
+                ln=1,
+            )
 
-        # Rows
-        pdf.set_font("Helvetica", "", 9.5)
-        pdf.set_text_color(15, 23, 42)
-        for i, lane in enumerate(heat["lanes"]):
-            fill = i % 2 == 1
-            if fill:
-                pdf.set_fill_color(248, 250, 252)
-            pdf.cell(16, 7.5, str(lane["lane"]), border=1, fill=fill, align="C")
-            pdf.cell(72, 7.5, pdf_safe(lane["name"])[:38], border=1, fill=fill, align="L")
-            pdf.cell(58, 7.5, pdf_safe(lane["club_name"])[:30], border=1, fill=fill, align="L")
-            pdf.cell(36, 7.5, "", border=1, fill=fill, align="C", ln=1)
+            # Plain, crisp table header
+            pdf.set_fill_color(241, 245, 249)
+            pdf.set_draw_color(100, 116, 139)
+            pdf.set_text_color(15, 23, 42)
+            pdf.set_font("Helvetica", "B", 9.5)
+            pdf.cell(16, 7.5, "Lane", border=1, fill=True, align="C")
+            pdf.cell(74, 7.5, "Swimmer Name", border=1, fill=True, align="L")
+            pdf.cell(58, 7.5, "Club", border=1, fill=True, align="L")
+            pdf.cell(34, 7.5, "Time", border=1, fill=True, align="C", ln=1)
 
-        pdf.ln(5)
+            # Rows
+            pdf.set_font("Helvetica", "", 9.5)
+            pdf.set_draw_color(148, 163, 184)
+            for lane in heat["lanes"]:
+                pdf.cell(16, 7.5, str(lane["lane"]), border=1, align="C")
+                pdf.cell(74, 7.5, pdf_safe(lane["name"])[:40], border=1, align="L")
+                pdf.cell(58, 7.5, pdf_safe(lane["club_name"])[:30], border=1, align="L")
+                pdf.cell(34, 7.5, "", border=1, align="C", ln=1)
+
+            pdf.ln(5)
 
     return bytes(pdf.output())
 
