@@ -297,7 +297,10 @@ def generate_heats(swimmers: list[dict[str, Any]], max_lanes: int = MAX_LANES) -
     lane_order = center_out_lanes(max_lanes)
     heats: list[dict[str, Any]] = []
 
-    for _, group in sorted(groups.items(), key=lambda kv: (kv[1]["event"], kv[1]["age_group"], kv[1]["gender"])):
+    for _, group in sorted(
+        groups.items(),
+        key=lambda kv: (kv[1]["gender"], kv[1]["age_group"], kv[1]["event"]),
+    ):
         entries = group["entries"]
         total = len(entries)
         heat_count = math.ceil(total / max_lanes)
