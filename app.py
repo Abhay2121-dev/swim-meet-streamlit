@@ -149,14 +149,28 @@ def sb_get_or_create_club(sb: Client, club_name: str) -> str:
     return str(created.data[0]["id"])
 
 
-def sb_save_swimmers(sb: Client, records: list[dict[str, Any]], file_hash: str | None) -> None:
+def sb_save_swimmers(
+    sb: Client, records: list[dict[str, Any]], file_hash: str | None
+) -> tuple[int, int]:
     if not records:
-        return
+        return 0, 0
     club_cache: dict[str, str] = {}
     for r in records:
         cname = str(r.get("club_name", "")).strip() or "Unknown Club"
         if cname.lower() not in club_cache:
             club_cache[cname.lower()] = sb_get_or_create_club(sb, cname)
+
+    # Load existing swimmers so we only insert unique (normalized_name, club_id) entries
+    existing_resp = (
+        sb.table("swimmers")
+        .select("normalized_name, club_id")
+        .eq("meet_id", DEFAULT_MEET_ID)
+        .execute()
+    )
+    existing_keys = {
+        (str(row.get("normalized_name", "")).strip(), str(row.get("club_id", "")).strip())
+        for row in (existing_resp.data or [])
+    }
 
     batch_id = None
     if file_hash:
@@ -178,8 +192,18 @@ def sb_save_swimmers(sb: Client, records: list[dict[str, Any]], file_hash: str |
             batch_id = batch_resp.data[0]["id"]
 
     rows_to_insert = []
+    skipped = 0
     for r in records:
         cname = str(r.get("club_name", "")).strip() or "Unknown Club"
+        cid = club_cache[cname.lower()]
+        name = str(r.get("name", "")).strip()
+        norm = normalize_name(name)
+        key = (norm, cid)
+        if not norm or key in existing_keys:
+            skipped += 1
+            continue
+        existing_keys.add(key)
+
         events_raw = r.get("events", "")
         events_list = (
             [e.strip() for e in events_raw.split(",") if e.strip()]
@@ -189,21 +213,22 @@ def sb_save_swimmers(sb: Client, records: list[dict[str, Any]], file_hash: str |
         gender = str(r.get("gender", "Mixed"))
         if gender not in ("Girls", "Boys", "Mixed"):
             gender = "Mixed"
-        name = str(r.get("name", "")).strip()
         rows_to_insert.append(
             {
                 "meet_id": DEFAULT_MEET_ID,
-                "club_id": club_cache[cname.lower()],
+                "club_id": cid,
                 "batch_id": batch_id,
                 "name": name,
-                "normalized_name": normalize_name(name),
+                "normalized_name": norm,
                 "gender": gender,
                 "age_group": str(r.get("age_group", "")).strip() or "Open",
                 "events": events_list,
                 "needs_review": False,
             }
         )
-    sb.table("swimmers").insert(rows_to_insert).execute()
+    if rows_to_insert:
+        sb.table("swimmers").insert(rows_to_insert).execute()
+    return len(rows_to_insert), skipped
 
 
 def center_out_lanes(max_lanes: int = MAX_LANES) -> list[int]:
@@ -530,7 +555,22 @@ if sb is not None and not st.session_state.sb_loaded:
     except Exception as exc:
         st.warning(f"Could not load swimmers from Supabase: {exc}")
 
-st.caption("Database: **Cloud Sync (Supabase)**" if sb else "Database: **Local Session Mode** (add SUPABASE_URL & SUPABASE_ANON_KEY to secrets.toml to sync)")
+status_col, refresh_col = st.columns([4, 1])
+with status_col:
+    st.caption(
+        "Database: **Cloud Sync (Supabase)**"
+        if sb
+        else "Database: **Local Session Mode** (add SUPABASE_URL & SUPABASE_ANON_KEY to secrets.toml to sync)"
+    )
+with refresh_col:
+    if sb is not None and st.button("Refresh DB", use_container_width=True):
+        try:
+            st.session_state.saved_swimmers = sb_load_swimmers(sb)
+            st.session_state.sb_loaded = True
+            st.toast(f"Loaded {len(st.session_state.saved_swimmers)} swimmers from database.")
+            st.rerun()
+        except Exception as exc:
+            st.error(f"Could not refresh DB: {exc}")
 
 step = st.session_state.step
 st.progress(step / 5, text=f"Step {step} of 5")
