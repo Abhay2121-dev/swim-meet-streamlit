@@ -20,6 +20,12 @@ DEFAULT_MEET_ID = "00000000-0000-0000-0000-000000000001"
 MEET_NAME = "IMC Swimming Competition 2026"
 MAX_LANES = 8
 MODEL_CANDIDATES = [
+    "gemini-4-hydrogen",
+    "gemini-4-helium",
+    "gemini-4-argon",
+    "gemini-4-carbon",
+    "gemini-4-neon",
+    "gemini-helium",
     "gemini-2.5-flash-lite",
     "gemini-2.5-flash",
     "gemini-2.5-pro",
