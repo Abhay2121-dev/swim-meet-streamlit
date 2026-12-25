@@ -429,7 +429,7 @@ def generate_heats(swimmers: list[dict[str, Any]], max_lanes: int = MAX_LANES) -
     return heats
 
 
-def extract_with_gemini(text: str, uploaded_files: list[Any]) -> list[dict[str, Any]]:
+def extract_with_gemini(text: str, uploaded_files: list[Any]) -> tuple[list[dict[str, Any]], str]:
     api_key = get_api_key()
     if not api_key:
         raise RuntimeError(
@@ -462,7 +462,7 @@ def extract_with_gemini(text: str, uploaded_files: list[Any]) -> list[dict[str, 
                     ),
                 )
                 data = json.loads(resp.text or '{"swimmers":[]}')
-                return data.get("swimmers", [])
+                return data.get("swimmers", []), model
             except Exception as exc:
                 last_err = exc
                 msg = str(exc)
@@ -662,7 +662,7 @@ if step == 1:
             h = compute_sha256(raw_sig)
             with st.spinner("Reading entries with Gemini AI..."):
                 try:
-                    swimmers = extract_with_gemini(pasted_text, uploaded_files or [])
+                    swimmers, used_model = extract_with_gemini(pasted_text, uploaded_files or [])
                     rows = [
                         {
                             "club_name": s.get("club_name", ""),
@@ -674,6 +674,7 @@ if step == 1:
                         for s in swimmers
                     ]
                     st.session_state.draft_df = pd.DataFrame(rows)
+                    st.session_state.last_model = used_model
                     st.session_state.pending_hash = h
                     st.session_state.step = 2
                     st.rerun()
@@ -691,6 +692,8 @@ if step == 1:
 
 elif step == 2:
     st.subheader("2. Review & Edit Entries")
+    if st.session_state.get("last_model"):
+        st.caption(f"Model used: **`{st.session_state.last_model}`**")
     st.info("Review each swimmer card below. Edit any field using the dropdowns and text boxes, or remove a swimmer.")
 
     AGE_GROUP_OPTIONS = [
