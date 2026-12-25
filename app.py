@@ -510,56 +510,63 @@ def build_heat_sheet_pdf(heats: list[dict[str, Any]]) -> bytes:
     pdf.alias_nb_pages()
     pdf.set_auto_page_break(auto=True, margin=18)
 
-    for idx, heat in enumerate(heats):
-        # Place exactly 2 heats per page
-        if idx % 2 == 0:
-            pdf.add_page()
-        else:
-            pdf.ln(14)
+    # Group heats by (event, age_group, gender) so every new event starts on a new page
+    grouped_events: dict[tuple[str, str, str], list[dict[str, Any]]] = {}
+    for heat in heats:
+        key = (heat["event"], heat["age_group"], heat["gender"])
+        grouped_events.setdefault(key, []).append(heat)
 
-        # Plain, professional event & heat heading (no date, no banner)
-        pdf.set_text_color(15, 23, 42)
-        pdf.set_font("Helvetica", "B", 13)
-        pdf.cell(
-            132,
-            8,
-            pdf_safe(f"{heat['event']} - {heat['age_group']} {heat['gender']}"),
-            align="L",
-        )
-        pdf.set_font("Helvetica", "B", 11)
-        pdf.cell(
-            50,
-            8,
-            pdf_safe(f"Heat {heat['heat_number']} of {heat['total_heats']}"),
-            align="R",
-            ln=1,
-        )
-        pdf.set_draw_color(30, 41, 59)
-        pdf.line(14, pdf.get_y() + 1, 196, pdf.get_y() + 1)
-        pdf.ln(5)
+    for event_heats in grouped_events.values():
+        for idx, heat in enumerate(event_heats):
+            # New page at the start of every event, and max 2 heats per page within that event
+            if idx % 2 == 0:
+                pdf.add_page()
+            else:
+                pdf.ln(14)
 
-        # Plain, crisp table header
-        pdf.set_fill_color(241, 245, 249)
-        pdf.set_draw_color(100, 116, 139)
-        pdf.set_text_color(15, 23, 42)
-        pdf.set_font("Helvetica", "B", 10)
-        pdf.cell(16, 9, "Lane", border=1, fill=True, align="C")
-        pdf.cell(74, 9, "Swimmer Name", border=1, fill=True, align="L")
-        pdf.cell(58, 9, "Club", border=1, fill=True, align="L")
-        pdf.cell(34, 9, "Time", border=1, fill=True, align="C", ln=1)
+            # Plain, professional event & heat heading (no date, no banner)
+            pdf.set_text_color(15, 23, 42)
+            pdf.set_font("Helvetica", "B", 13)
+            pdf.cell(
+                132,
+                8,
+                pdf_safe(f"{heat['event']} - {heat['age_group']} {heat['gender']}"),
+                align="L",
+            )
+            pdf.set_font("Helvetica", "B", 11)
+            pdf.cell(
+                50,
+                8,
+                pdf_safe(f"Heat {heat['heat_number']} of {heat['total_heats']}"),
+                align="R",
+                ln=1,
+            )
+            pdf.set_draw_color(30, 41, 59)
+            pdf.line(14, pdf.get_y() + 1, 196, pdf.get_y() + 1)
+            pdf.ln(5)
 
-        # Always show lanes 1 to 8 (empty lanes, including lane 8 if unused, remain blank)
-        lane_map = {int(l["lane"]): l for l in heat["lanes"]}
-        pdf.set_font("Helvetica", "", 10)
-        pdf.set_draw_color(148, 163, 184)
-        for lane_num in range(1, MAX_LANES + 1):
-            lane = lane_map.get(lane_num)
-            name = pdf_safe(lane["name"])[:40] if lane else ""
-            club = pdf_safe(lane["club_name"])[:30] if lane else ""
-            pdf.cell(16, 10, str(lane_num), border=1, align="C")
-            pdf.cell(74, 10, name, border=1, align="L")
-            pdf.cell(58, 10, club, border=1, align="L")
-            pdf.cell(34, 10, "", border=1, align="C", ln=1)
+            # Plain, crisp table header
+            pdf.set_fill_color(241, 245, 249)
+            pdf.set_draw_color(100, 116, 139)
+            pdf.set_text_color(15, 23, 42)
+            pdf.set_font("Helvetica", "B", 10)
+            pdf.cell(16, 9, "Lane", border=1, fill=True, align="C")
+            pdf.cell(74, 9, "Swimmer Name", border=1, fill=True, align="L")
+            pdf.cell(58, 9, "Club", border=1, fill=True, align="L")
+            pdf.cell(34, 9, "Time", border=1, fill=True, align="C", ln=1)
+
+            # Always show lanes 1 to 8 (empty lanes, including lane 8 if unused, remain blank)
+            lane_map = {int(l["lane"]): l for l in heat["lanes"]}
+            pdf.set_font("Helvetica", "", 10)
+            pdf.set_draw_color(148, 163, 184)
+            for lane_num in range(1, MAX_LANES + 1):
+                lane = lane_map.get(lane_num)
+                name = pdf_safe(lane["name"])[:40] if lane else ""
+                club = pdf_safe(lane["club_name"])[:30] if lane else ""
+                pdf.cell(16, 10, str(lane_num), border=1, align="C")
+                pdf.cell(74, 10, name, border=1, align="L")
+                pdf.cell(58, 10, club, border=1, align="L")
+                pdf.cell(34, 10, "", border=1, align="C", ln=1)
 
     return bytes(pdf.output())
 
